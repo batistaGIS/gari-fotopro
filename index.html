@@ -113,7 +113,8 @@ dialog .chips button{font-size:15px;padding:0 10px}
 dialog h2{margin:0 0 12px;font-size:22px;font-weight:750}
 dialog h3{margin:12px 0 6px;font-size:15px;font-weight:600}
 dialog .chips{margin:0;padding:3px 0;flex-wrap:wrap}
-dialog .acts{display:flex;gap:8px;justify-content:flex-end;margin-top:8px;position:sticky;bottom:-20px;padding:10px 0 16px;margin-bottom:-20px;background:var(--bg)}
+#msg{flex:1 0 100%;margin:0}
+dialog .acts{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:8px;position:sticky;bottom:-20px;padding:10px 0 16px;margin-bottom:-20px;background:var(--bg)}
 input[type=number]{font:inherit;color:inherit;background:none;border:1.5px solid var(--line);border-radius:8px;min-height:44px;padding:0 10px;width:110px}
 #steps{margin:0 0 12px;padding-left:22px}#steps li{margin:8px 0}
 #out{display:block;max-width:100%;max-height:38vh;margin:10px auto 0}
@@ -125,9 +126,9 @@ input[type=number]{font:inherit;color:inherit;background:none;border:1.5px solid
     <div class="row" id="cmrow"><label for="cm">Ancho en cm</label><input type="number" id="cm" inputmode="decimal" min="2" max="42" step="0.5" value="12"></div>
     <div id="pp"><h3>Calidad</h3><div class="chips" id="ppi"></div></div>
     <h3>Tamaño para pantalla</h3><div class="chips" id="size"></div></div>
-  <p class="tip" id="msg" role="status"></p>
+  <div id="where"><h3>Guardar en</h3><div class="chips" id="dest"></div><p class="tip" id="wtip"></p></div>
   <img id="out" alt="Resultado" hidden>
-  <div class="acts"><button id="close">Cerrar</button><button class="main" id="go">Guardar</button></div>
+  <div class="acts"><p class="tip" id="msg" role="status"></p><button id="close">Cerrar</button><button class="main" id="go">Guardar</button></div>
 </dialog>
 
 <dialog id="how" aria-labelledby="ht">
@@ -766,7 +767,29 @@ function dims(){
   const ch=cw*h/w,side=Math.min(big,Math.max(cw,ch)/2.54*ppi);
   return{w,h,k,big,side,cw,ch,real:side/(Math.max(cw,ch)/2.54)};
 }
+// --- álbum: una carpeta que la persona autoriza una vez; la galería la enseña como álbum ---
+const ALBUM='Gari fotopro',hasDir='showDirectoryPicker'in self&&self===top;
+let dirH=null,dest='album';
+const idb=(mode,f)=>new Promise((a,b)=>{const o=indexedDB.open('gari-fotopro',1);o.onupgradeneeded=()=>o.result.createObjectStore('kv');o.onerror=()=>b(o.error);
+  o.onsuccess=()=>{const t=o.result.transaction('kv',mode),r=f(t.objectStore('kv'));t.oncomplete=()=>{o.result.close();a(r.result)};t.onerror=()=>b(t.error)}});
+if(hasDir)idb('readonly',k=>k.get('dir')).then(h=>{dirH=h||null}).catch(()=>{});
+try{dest=localStorage.getItem('gari-destino')||dest}catch(x){}
+async function pickDir(){dirH=await showDirectoryPicker({id:'gari',mode:'readwrite',startIn:'pictures'});await idb('readwrite',k=>k.put(dirH,'dir')).catch(()=>{})}
+async function folder(){
+  if(!dirH)await pickDir();
+  const m={mode:'readwrite'};
+  if(await dirH.queryPermission(m)!=='granted'&&await dirH.requestPermission(m)!=='granted')throw new DOMException('','NotAllowedError');
+  return dirH.name.toLowerCase()===ALBUM.toLowerCase()?dirH:dirH.getDirectoryHandle(ALBUM,{create:true});
+}
+async function toAlbum(d,fn,blob){const f=await d.getFileHandle(fn,{create:true}),w=await f.createWritable();await w.write(blob);await w.close();if((await f.getFile()).size!==blob.size)throw new Error('incompleto')}
+function where(){
+  $('where').hidden=!hasDir||sharing;if($('where').hidden)return;
+  $('dest').innerHTML=[['album','Álbum '+ALBUM],['descargas','Descargas']].map(([k,t])=>`<button data-w="${k}" aria-pressed="${k===dest}">${t}</button>`).join('')+(dirH&&dest==='album'?'<button data-w="otra">Cambiar carpeta</button>':'');
+  $('wtip').hidden=dest!=='album'||!!dirH;
+  $('wtip').textContent='Solo la primera vez: al pulsar Guardar, entra en Pictures (Imágenes), pulsa Usar esta carpeta y acepta el permiso. El álbum se crea solo.';
+}
 function dlg(){
+  where();
   ready=null;send.again=false;
   if(fmt==='svg'&&!lined(P))fmt='jpg';
   let D=dims();if(size&&typeof size==='number'&&size>=D.big){size=0;D=dims()}
@@ -816,7 +839,10 @@ async function send(){
   }catch(x){return false}
 }
 $('close').onclick=()=>$('dlg').close();
-$('dlg').onclick=e=>{const d=e.target.dataset;if(d.f){fmt=d.f;dlg()}if(d.s){size=+d.s;dlg()}if(d.d){size=d.d;dlg()}if(d.p){ppi=+d.p;dlg()}};
+$('dlg').onclick=async e=>{const d=e.target.dataset;
+  if(d.w==='otra'){try{await pickDir();$('msg').textContent='Carpeta cambiada.'}catch(x){}where();return}
+  if(d.w){dest=d.w;try{localStorage.setItem('gari-destino',dest)}catch(x){}where();return}
+  if(d.f){fmt=d.f;dlg()}if(d.s){size=+d.s;dlg()}if(d.d){size=d.d;dlg()}if(d.p){ppi=+d.p;dlg()}};
 function svg(L,w,h){
   const f=v=>+v.toFixed(1),ds=L.map(a=>{let s=`M${f(a[0])} ${f(a[1])}`;const n=a.length;for(let i=2;i<n-2;i+=2)s+=`Q${f(a[i])} ${f(a[i+1])} ${f((a[i]+a[i+2])/2)} ${f((a[i+1]+a[i+3])/2)}`;return s+`L${f(a[n-2])} ${f(a[n-1])}`});
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" fill="none" stroke="${P.color}" stroke-width="${f(.5+P.grosor/100*5.5)}" stroke-linecap="round" stroke-linejoin="round">\n${ds.map(d=>`<path d="${d}"/>`).join('\n')}\n</svg>`;
@@ -839,7 +865,15 @@ $('go').onclick=async()=>{
   try{
     while(busy)await new Promise(r=>setTimeout(r,50));
     let extra='';if(sharing){if(await send()){b.disabled=false;return}extra=' Aquí no puedo abrir el menú de compartir: hazlo desde la galería o la carpeta de descargas.'}
+    let dir=null;
+    if(!sharing&&hasDir&&dest==='album')try{dir=await folder()}catch(x){
+      if(x.name==='NotFoundError'){dirH=null;idb('readwrite',k=>k.delete('dir')).catch(()=>{})}
+      where();$('msg').textContent=x.name==='AbortError'||x.name==='NotAllowedError'?'No se ha guardado: falta elegir la carpeta y aceptar el permiso. También puedes elegir Descargas.':'No encuentro la carpeta. Pulsa Guardar para elegirla otra vez, o elige Descargas.';
+      b.disabled=false;return}
+    if(dir)$('msg').textContent='Preparando la imagen…';
     const blob=await build(),fn=fname(),kb=blob.size/1024,peso=kb<1000?Math.round(kb)+' KB':es(kb/1024)+' MB';
+    if(dir)try{await toAlbum(dir,fn,blob);where();$('msg').textContent=`Guardada en el álbum ${ALBUM}: ${fn} (${peso}).`;b.disabled=false;return}
+      catch(x){extra=' No he podido escribir en el álbum, así que está en Descargas.'}
     if(saver)try{await saver.save({filename:fn,data:blob});$('msg').textContent=`Copia guardada: ${fn} (${peso}).`+extra;b.disabled=false;return}
       catch(x){if(x.code==='declined'){$('msg').textContent='No se ha guardado.';b.disabled=false;return}}
     // Sin permiso de descarga: enseñar la imagen para guardarla con una pulsación larga
