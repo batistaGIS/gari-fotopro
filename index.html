@@ -44,6 +44,11 @@ header h1{white-space:nowrap}
   <button class="main" id="save">Guardar</button>
   <input type="file" id="file" accept="image/*" hidden>
 </header>
+<style>
+#upd{display:flex;align-items:center;gap:8px;flex:none;padding:6px 10px 6px 16px;background:var(--ink);color:var(--bg);font-size:15px;line-height:1.3}
+#upd p{margin:0 auto 0 0}#upd button{flex:none}#upd small{display:block;font-size:13px;opacity:.8}
+</style>
+<div id="upd" role="status" hidden><p>Hay una versión nueva<small>Guarda antes la foto que estés editando</small></p><button id="later">Luego</button><button class="main" id="now">Actualizar</button></div>
 
 <style>
 #work{flex:1;display:flex;flex-direction:column;min-height:0}
@@ -116,7 +121,7 @@ dialog .chips{margin:0;padding:3px 0;flex-wrap:wrap}
 #msg{flex:1 0 100%;margin:0}
 dialog .acts{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:8px;position:sticky;bottom:-20px;padding:10px 0 16px;margin-bottom:-20px;background:var(--bg)}
 input[type=number]{font:inherit;color:inherit;background:none;border:1.5px solid var(--line);border-radius:8px;min-height:44px;padding:0 10px;width:110px}
-#steps{margin:0 0 12px;padding-left:22px}#steps li{margin:8px 0}
+#steps,#nlist{margin:0 0 12px;padding-left:22px}#steps li,#nlist li{margin:8px 0}
 #out{display:block;max-width:100%;max-height:38vh;margin:10px auto 0}
 </style>
 <dialog id="dlg" aria-labelledby="dt">
@@ -129,6 +134,23 @@ input[type=number]{font:inherit;color:inherit;background:none;border:1.5px solid
   <div id="where"><h3>Guardar en</h3><div class="chips" id="dest"></div><p class="tip" id="wtip"></p></div>
   <img id="out" alt="Resultado" hidden>
   <div class="acts"><p class="tip" id="msg" role="status"></p><button id="close">Cerrar</button><button class="main" id="go">Guardar</button></div>
+</dialog>
+
+<!-- NOVEDADES: al cambiar la app, añadir arriba una versión nueva. Con eso saltan los avisos solos. -->
+<script id="versiones" type="application/json">
+[
+  {"v": "1.3", "n": [
+    "Las fotos se pueden guardar en el álbum Gari fotopro (Android con Chrome).",
+    "Botón Instalar, para tener la app en la pantalla de inicio.",
+    "Aviso de novedades cuando la app se actualiza."
+  ]}
+]
+</script>
+<dialog id="news" aria-labelledby="nt">
+  <h2 id="nt">Novedades</h2>
+  <ul id="nlist"></ul>
+  <p class="tip" id="nver"></p>
+  <div class="acts"><button class="main" id="nok">Entendido</button></div>
 </dialog>
 
 <dialog id="how" aria-labelledby="ht">
@@ -929,6 +951,37 @@ $('inst').onclick=async()=>{
 };
 $('hok').onclick=()=>$('how').close();
 show();
+}
+</script>
+<script>
+// Avisos de versión
+if(self===top){
+const $=i=>document.getElementById(i),KEY='gari-version',read=t=>JSON.parse(t),L=read($('versiones').textContent),V=L[0].v;
+let seen=null,skip='',last=0;
+try{seen=localStorage.getItem(KEY)}catch(x){seen=V}
+// Al abrir: novedades desde la última versión vista. A quien entra por primera vez no se le enseña nada
+const back=seen||navigator.serviceWorker?.controller;
+if(back&&seen!==V){
+  const i=L.findIndex(x=>x.v===seen),items=L.slice(0,i>0?i:1).flatMap(x=>x.n);
+  $('nlist').replaceChildren(...items.map(t=>Object.assign(document.createElement('li'),{textContent:t})));
+  $('nver').textContent='Versión '+V;$('news').showModal();
+}
+try{localStorage.setItem(KEY,V)}catch(x){}
+$('nok').onclick=()=>$('news').close();
+// Con la app abierta: al volver a ella, mira si hay otra versión publicada
+async function check(){
+  if(Date.now()-last<60000)return;last=Date.now();
+  try{
+    const r=await fetch('./',{cache:'no-cache'});if(!r.ok)return;
+    const n=new DOMParser().parseFromString(await r.text(),'text/html').getElementById('versiones'),v=n&&read(n.textContent)[0].v;
+    if(v&&v!==V&&v!==skip){$('upd').hidden=false;$('upd').dataset.v=v}
+  }catch(x){}
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)check()});
+setInterval(()=>{if(!document.hidden)check()},15*60000);
+setTimeout(check,4000);
+$('later').onclick=()=>{skip=$('upd').dataset.v;$('upd').hidden=true};
+$('now').onclick=()=>location.reload();
 }
 </script>
 <script>if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{})</script>
