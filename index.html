@@ -82,6 +82,7 @@ header h1{white-space:nowrap}
 <style>
 #side{flex:none;display:flex;flex-direction:column}
 #panel{height:212px;overflow-y:auto;padding:10px 16px}
+@media(max-width:859px) and (min-height:620px){#panel.tall{height:266px}}
 .row{display:grid;grid-template-columns:92px 1fr 52px;align-items:center;gap:10px;min-height:44px}
 .row label{font-size:15px}
 .row button{padding:0;text-align:right;font-variant-numeric:tabular-nums;font-size:15px;color:var(--dim)}
@@ -139,6 +140,10 @@ input[type=number]{font:inherit;color:inherit;background:none;border:1.5px solid
 <!-- NOVEDADES: al cambiar la app, añadir arriba una versión nueva. Con eso saltan los avisos solos. -->
 <script id="versiones" type="application/json">
 [
+  {"v": "1.7", "n": [
+    "Sin grises: toca un tono de la foto para pasarlo a negro o a blanco, y ajusta con Tolerancia cuántos tonos parecidos entran.",
+    "El control Negro ahora se llama Sensibilidad."
+  ]},
   {"v": "1.6", "n": [
     "Contornos lisos en el blanco y negro sin grises: nuevo control Alisar borde.",
     "Las fotos pequeñas ya no salen pixeladas con ese filtro: el contorno se redibuja al tamaño de impresión, hasta 600 ppp."
@@ -416,18 +421,36 @@ function alpha(d,w,h,m){
 }
 function white(d,A){for(let i=0,j=0;i<A.length;i++,j+=4){const a=A[i]/255;if(a<1)for(let c=0;c<3;c++)d[j+c]=255-(255-d[j+c])*a}}
 // Blanco o negro puro: umbral automático (Otsu) mezclado con el brillo de alrededor. Solo salen 0 y 255
-function pure(d,w,h,p,s){
+// Tonos elegidos con el dedo: mapa de -1 (a blanco) a 1 (a negro) según el parecido de color
+function tones(d,w,h,list){
+  const n=w*h,F=new Float32Array(n),C=[0,1,2].map(c=>{const o=new Float32Array(n);for(let i=0;i<n;i++)o[i]=d[i*4+c];return blur(o,w,h,.9)});
+  for(const t of list){
+    const R=3+t.tol*.9,m=new Float32Array(n);
+    for(let i=0;i<n;i++){const a=C[0][i]-t.c[0],b=C[1][i]-t.c[1],e=C[2][i]-t.c[2],y=.3*a+.59*b+.11*e,r=a-y,u=e-y;m[i]=1-soft(R*.8,R*1.2,Math.sqrt(y*y*.6+r*r*2+u*u*1.6))}
+    if(t.z){
+      const x=Math.round(t.x),y=Math.round(t.y);if(x<0||y<0||x>=w||y>=h)continue;
+      let K=new Float32Array(n);const q=[y*w+x];K[q[0]]=1;
+      for(let k=0;k<q.length;k++){const i=q[k],X=i%w;for(const j of[X?i-1:-1,X<w-1?i+1:-1,i-w,i+w])if(j>=0&&j<n&&!K[j]&&m[j]>.45){K[j]=1;q.push(j)}}
+      K=blur(K,w,h,1.2);for(let i=0;i<n;i++)m[i]*=Math.min(1,K[i]*2);
+    }
+    for(let i=0;i<n;i++)F[i]=F[i]*(1-m[i])+t.l*m[i];
+  }
+  return{w,h,f:F};
+}
+function pure(d,w,h,p,s,tn){
   const n=w*h,Y=blur(luma(d,n),w,h,Math.max((.3+p.limpio/100*3.2)*s,(p.up||1)>1.05?.6*p.up:0)),H=new Float64Array(256);let sum=0;
   for(let i=0;i<n;i++){const v=Math.max(0,Math.min(255,Math.round(Y[i])));H[v]++;sum+=v}
   let a=0,sa=0,best=-1,lo=127,hi=127;
   for(let t=0;t<255;t++){a+=H[t];sa+=t*H[t];if(!a||a===n)continue;const u=sa/a-(sum-sa)/(n-a),v=a*(n-a)*u*u;if(v>best*1.0000001){best=v;lo=hi=t}else if(v>=best*.9999999)hi=t}
   const g=(lo+hi)/2+.5,k=p.local/100,c=(p.umbral-50)/50,M=k?blur(Y,w,h,20*s):null,sh=c<0?c*(g+6):c*(261-g);
-  for(let i=0,j=0;i<n;i++,j+=4){const T=(M?g*(1-k)+(M[i]-5)*k:g)+sh;Y[i]=Y[i]>T?255:0}
+  for(let i=0,j=0;i<n;i++,j+=4){const T=(M?g*(1-k)+(M[i]-5)*k:g)+sh;let V=Y[i]-T;
+    if(tn){const u=Math.max(0,Math.min(tn.w-1.001,((i%w)+.5)*tn.w/w-.5)),v=Math.max(0,Math.min(tn.h-1.001,(((i/w)|0)+.5)*tn.h/h-.5)),U=u|0,W=v|0,a=u-U,b=v-W,q=W*tn.w+U,A=tn.f,f=(A[q]*(1-a)+A[q+1]*a)*(1-b)+(A[q+tn.w]*(1-a)+A[q+tn.w+1]*a)*b;V=V*(1-Math.abs(f))-f*60}
+    Y[i]=V>0?255:0}
   // alisar: se difumina la mancha ya recortada y se vuelve a cortar por la mitad; quita escalones y redondea
   const B=p.liso?blur(Y,w,h,p.liso/100*5*s):Y;
   for(let i=0,j=0;i<n;i++,j+=4){d[j]=d[j+1]=d[j+2]=B[i]>127.5?255:0;d[j+3]=255}
 }
-function process(d,w,h,p,s,mask){
+function process(d,w,h,p,s,mask,tn){
   const n=w*h,A=mask&&alpha(d,w,h,mask);
   if(p.ruido)denoise(d,w,h,p.ruido/100,s);
   if(p.claridad){
@@ -477,7 +500,7 @@ function process(d,w,h,p,s,mask){
       d[j]=d[j+1]=d[j+2]=v;
     }
   }
-  if(p.bn==='puro')pure(d,w,h,p,s);
+  if(p.bn==='puro')pure(d,w,h,p,s,tn);
 }
 // Canny y seguimiento: devuelve líneas, no píxeles
 function edges(d,w,h,det,sua){
@@ -519,8 +542,9 @@ onmessage=e=>{
   try{
     const d=new Uint8ClampedArray(m.buf);
     if(m.op==='edges'){if(m.mask)white(d,alpha(d,m.w,m.h,m.mask));postMessage({id:m.id,r:edges(d,m.w,m.h,m.det,m.sua)})}
+    else if(m.op==='tones')postMessage({id:m.id,r:tones(d,m.w,m.h,m.list)});
     else if(m.op==='cut')postMessage({id:m.id,r:cut(d,m.w,m.h,m.marks,m.amt)});
-    else{process(d,m.w,m.h,m.p,m.s,m.mask);postMessage({id:m.id,r:m.buf},[m.buf])}
+    else{process(d,m.w,m.h,m.p,m.s,m.mask,m.tones);postMessage({id:m.id,r:m.buf},[m.buf])}
   }catch(x){postMessage({id:m.id,err:String(x)})}
 };
 </script>
@@ -528,7 +552,7 @@ onmessage=e=>{
 <script>
 {
 const $=i=>document.getElementById(i);
-const ZERO={brillo:0,contraste:0,luces:0,sombras:0,blancos:0,negros:0,temp:0,matiz:0,sat:0,nitidez:0,radio:30,claridad:0,ruido:0,invertir:'no',umbral:50,local:35,limpio:25,liso:25,bn:'no',grano:0,virado:0,arte:'no',pincel:35,tintas:45,fuerza:100,duoA:'#1b2a6b',duoB:'#ffc2ae',foco:58,banda:25,incl:0,fondo:'no',quitar:50,marcas:[],trazo:'no',detalle:45,grosor:30,suavizado:25,color:'#111111',rot:0,flip:false,crop:null};
+const ZERO={brillo:0,contraste:0,luces:0,sombras:0,blancos:0,negros:0,temp:0,matiz:0,sat:0,nitidez:0,radio:30,claridad:0,ruido:0,invertir:'no',toques:[],tol:25,zona:'no',umbral:50,local:35,limpio:25,liso:25,bn:'no',grano:0,virado:0,arte:'no',pincel:35,tintas:45,fuerza:100,duoA:'#1b2a6b',duoB:'#ffc2ae',foco:58,banda:25,incl:0,fondo:'no',quitar:50,marcas:[],trazo:'no',detalle:45,grosor:30,suavizado:25,color:'#111111',rot:0,flip:false,crop:null};
 const LOOKS=[['Original',{}],['Auto',null],
  ['Paisaje',{contraste:18,claridad:35,sat:22,sombras:25,nitidez:35}],
  ['Retrato',{brillo:10,sombras:18,ruido:22,temp:8,nitidez:18}],
@@ -563,7 +587,7 @@ const RAT=[[0,'Libre'],[1,'1:1'],[4/5,'4:5'],[3/4,'3:4'],[4/3,'4:3'],[3/2,'3:2']
 
 let P={...ZERO},hist=[],fut=[],tab=0,ratio=0,src=null,name='prueba',sample=true,ver=0;
 let base=null,baseKey='',E=[],edgeKey='',busy=false,dirty=false,looksKey='',auto=null;
-let tool=0,cutM=null,cutKey='',zoom=1,px=0,py=0,fmt='jpg',size=0,saver=null;
+let tono=0,tap=null,toneM=null,toneKey='',tool=0,cutM=null,cutKey='',zoom=1,px=0,py=0,fmt='jpg',size=0,saver=null;
 
 // --- trabajador ---
 let jid=0;const wait=new Map();
@@ -603,10 +627,14 @@ async function getCut(b,p,cr){
   const marks=p.marcas.map(m=>({l:m.l,r:m.r*Math.max(W,H)/(W*k[2])*c.width,p:m.p.map((v,i)=>i%2?(v-k[1])/k[3]*c.height:(v-k[0])/k[2]*c.width)}));
   return call({op:'cut',w:c.width,h:c.height,marks,amt:p.quitar},pixels(c));
 }
-async function render(c,p,s,L,ew,mask){
+async function getTones(b,p,cr){
+  const f=Math.min(1,1000/Math.max(b.width,b.height)),c=mk(b.width*f,b.height*f),k=cr||[0,0,1,1];ctx(c).drawImage(b,0,0,c.width,c.height);
+  return call({op:'tones',w:c.width,h:c.height,list:p.toques.map(t=>({l:t.l,c:t.c,tol:t.tol,z:t.z,x:(t.p[0]-k[0])/k[2]*c.width,y:(t.p[1]-k[1])/k[3]*c.height}))},pixels(c));
+}
+async function render(c,p,s,L,ew,mask,tones){
   const o=mk(c.width,c.height),g=ctx(o);
   if(p.trazo==='lineas'||p.trazo==='negativo'){g.fillStyle=p.trazo==='lineas'?'#fff':'#111';g.fillRect(0,0,o.width,o.height)}
-  else{const b=await call({op:'img',w:c.width,h:c.height,p:{...p,up:c.up||1},s,mask},pixels(c));g.putImageData(new ImageData(new Uint8ClampedArray(b),c.width,c.height),0,0)}
+  else{const b=await call({op:'img',w:c.width,h:c.height,p:{...p,up:c.up||1},s,mask,tones},pixels(c));g.putImageData(new ImageData(new Uint8ClampedArray(b),c.width,c.height),0,0)}
   if(lined(p)){strokes(g,o.width,p,L,ew);
     if(p.bn==='puro'){const I=g.getImageData(0,0,o.width,o.height),d=I.data;for(let j=0;j<d.length;j+=4)d[j]=d[j+1]=d[j+2]=.299*d[j]+.587*d[j+1]+.114*d[j+2]>127?255:0;g.putImageData(I,0,0)}}
   // negativo exacto (255 - valor) de todo el resultado, líneas incluidas
@@ -623,9 +651,10 @@ async function update(){
     const p={...P},cr=cropping()?null:P.crop,k=[ver,p.rot,p.flip,cr,p.bn==='puro'].join();
     if(k!==baseKey){base=geo(1400,1.6e6,cr,p.bn==='puro');baseKey=k;edgeKey='';$('orig').width=base.width;$('orig').height=base.height;$('orig').getContext('2d').drawImage(base,0,0)}
     const b=base;
+    if(p.bn!=='puro'||!p.toques.length){toneM=null;toneKey=''}else{const q=k+JSON.stringify(p.toques);if(q!==toneKey){toneM=await getTones(b,p,cr);toneKey=q}}
     if(p.fondo==='no'){cutM=null;cutKey=''}else{const q=k+p.quitar+JSON.stringify(p.marcas);if(q!==cutKey){cutM=await getCut(b,p,cr);cutKey=q}}
     if(lined(p)){const q=[k,p.detalle,p.suavizado,cutKey].join();if(q!==edgeKey){const f=Math.min(1,1000/Math.max(b.width,b.height)),c=mk(b.width*f,b.height*f);ctx(c).drawImage(b,0,0,c.width,c.height);E=await getEdges(c,p,cutM);edgeW=c.width;edgeKey=q}}
-    const o=await render(b,p,1,E,edgeW,cutM),v=$('view');
+    const o=await render(b,p,1,E,edgeW,cutM,toneM),v=$('view');
     v.width=o.width;v.height=o.height;v.getContext('2d').drawImage(o,0,0);if(!mk1)$('mark').width=1;fit();
   }while(dirty)}catch(x){note('No se ha podido procesar la imagen')}
   busy=false;
@@ -689,9 +718,10 @@ const set=o=>{P={...P,...o};commit();panel();update()};
 const chips=(k,L)=>`<div class="chips">${L.map(([v,t])=>`<button data-k="${k}" data-v="${v}" aria-pressed="${String(k==='ratio'?ratio:P[k])===String(v)}">${t}</button>`).join('')}</div>`;
 const isOn=k=>P[k]!==ZERO[k];
 function panel(){
-  let[t,...rows]=TABS[tab],h='';const el=$('panel');if(t==='Arte')rows=ROWS(P.arte);if(t==='B/N'&&P.bn==='puro')rows=[['umbral','Negro',0],['liso','Alisar borde',0],['local','Detalle',0],['limpio','Limpiar',0]];
+  let[t,...rows]=TABS[tab],h='';const el=$('panel');if(t==='Arte')rows=ROWS(P.arte);if(t==='B/N'&&P.bn==='puro')rows=[...(tono||P.toques.length?[['tol','Tolerancia',0]]:[]),['umbral','Sensibilidad',0],['liso','Alisar borde',0],['local','Detalle',0],['limpio','Limpiar',0]];
   if(t==='Estilos')h=`<div class="chips looks">${LOOKS.map(([n],i)=>`<button data-l="${i}"><canvas></canvas>${n}</button>`).join('')}</div>`;
   if(t==='B/N')h=chips('bn',CH.bn)+chips('invertir',CH.invertir);
+  if(t==='B/N'&&P.bn==='puro')h+=`<div class="chips"><button data-tono="1" aria-pressed="${tono===1}">Tocar: a negro</button><button data-tono="-1" aria-pressed="${tono===-1}">Tocar: a blanco</button>${tono||P.toques.length?`<button data-zona aria-pressed="${P.zona==='si'}">Solo esa zona</button><button data-tono="0" ${P.toques.length?'':'disabled'}>Quitar toques</button>`:''}</div>`;
   if(t==='Arte')h=chips('arte',CH.arte);
   if(P.arte==='duotono'&&t==='Arte')h+=`<div class="chips">${DUO.map(([n,a,b],i)=>`<button data-duo="${i}" class="duo" aria-pressed="${P.duoA===a&&P.duoB===b}"><i style="background:linear-gradient(135deg,${a} 50%,${b} 50%)"></i>${n}</button>`).join('')}</div>`;
   if(t==='Fondo'){h=chips('fondo',CH.fondo);if(P.fondo!=='no')h+=`<div class="chips"><button data-tool="1" aria-pressed="${tool===1}">Pintar: conservar</button><button data-tool="-1" aria-pressed="${tool===-1}">Pintar: quitar</button><button data-tool="0" ${P.marcas.length?'':'disabled'}>Borrar marcas</button></div>`}
@@ -701,10 +731,11 @@ function panel(){
   if(show)h+=rows.filter(r=>!(P.trazo==='lapiz'&&r[0]==='suavizado')).map(([k,n,a])=>`<div class="row"><label for="r-${k}">${n}</label><input type="range" id="r-${k}" data-r="${k}" min="${a}" max="100" value="${P[k]}"><button data-z="${k}" class="${isOn(k)?'on':''}" aria-label="Restablecer ${n}">${P[k]}</button></div>`).join('');
   if(t==='Contornos'&&lined(P))h+=`<div class="row"><label for="col">Color de línea</label><input type="color" id="col" value="${P.color}"></div>`;
   if(t==='Arte'&&P.arte==='duotono')h+=`<div class="row"><label for="duoA">Oscuro</label><input type="color" id="duoA" value="${P.duoA}"></div><div class="row"><label for="duoB">Claro</label><input type="color" id="duoB" value="${P.duoB}"></div>`;
+  if(t==='B/N'&&P.bn==='puro')h+=`<p class="tip">Pulsa Tocar: a negro y toca en la foto el tono que quieras. Tolerancia ajusta cuántos tonos parecidos entran en el último toque. Con Ver antes ves la foto original.</p>`;
   if(t==='Arte'&&P.arte==='botanica')h+=`<p class="tip">Si falta o sobra algo del motivo, corrígelo en la pestaña Fondo.</p>`;
   if(t==='Fondo'&&P.fondo!=='no')h+=`<p class="tip">Elige una de las dos opciones de pintar y pasa el dedo por la foto. Con dos dedos amplías.</p>`;
   if(!show)h+=`<p class="tip">${t==='B/N'?'Elige un tono. Los filtros aclaran su propio color: el rojo oscurece los cielos y el verde aclara la vegetación.':t==='Arte'?'Elige una técnica. Se puede combinar con la luz, el color y los contornos.':t==='Fondo'?'Separa el motivo y deja el fondo en blanco. Funciona mejor si el motivo está centrado y contrasta con lo de detrás.':'Elige cómo quieres ver las líneas principales de la foto.'}</p>`;
-  const y=el.dataset.t===t?el.scrollTop:0;el.innerHTML=h;el.dataset.t=t;el.scrollTop=y;
+  const y=el.dataset.t===t?el.scrollTop:0;el.innerHTML=h;el.dataset.t=t;el.className=t==='B/N'&&P.bn==='puro'?'tall':'';el.scrollTop=y;
   for(const b of el.querySelectorAll('[aria-pressed=true]')){const c=b.parentNode;c.scrollLeft=b.offsetLeft-c.offsetLeft-(c.clientWidth-b.offsetWidth)/2}
   if(t==='Estilos'){looksKey='';if(!busy&&src)thumbs()}
   drawCrop();
@@ -714,7 +745,7 @@ function pick(i){const was=cropping();tab=i;for(const b of $('tabs').children)b.
 $('tabs').onclick=e=>{const b=e.target.closest('button');if(b){pick(+b.dataset.t);b.scrollIntoView({inline:'center',block:'nearest'})}};
 $('panel').oninput=e=>{
   const k=e.target.dataset.r;
-  if(k){P[k]=+e.target.value;const z=e.target.nextElementSibling;z.textContent=P[k];z.className=isOn(k)?'on':'';update()}
+  if(k){P[k]=+e.target.value;if(k==='tol')last({tol:P.tol});const z=e.target.nextElementSibling;z.textContent=P[k];z.className=isOn(k)?'on':'';update()}
   if(e.target.type==='color'&&e.target.id!=='col'){P[e.target.id]=e.target.value;update()}
   if(e.target.id==='col'){P.color=e.target.value;update()}
 };
@@ -722,9 +753,13 @@ $('panel').onchange=commit;
 $('panel').onclick=e=>{
   const b=e.target.closest('button');if(!b)return;const d=b.dataset;
   if(d.l){P={...ZERO,...lookOf(+d.l),...keepGeo()};commit();update();note(LOOKS[d.l][0])}
-  else if(d.z)set({[d.z]:ZERO[d.z]});
+  else if(d.z&&d.z!=='tol')set({[d.z]:ZERO[d.z]});
   else if(d.k==='ratio'){ratio=+d.v;if(ratio){const[W,H]=turned(),r=ratio*H/W,w=Math.min(1,r),h=w/r;set({crop:[(1-w)/2,(1-h)/2,w,h]})}else panel()}
   else if(d.duo)set({duoA:DUO[d.duo][1],duoB:DUO[d.duo][2]});
+  else if(d.tono==='0')set({toques:[]});
+  else if(d.tono){tono=tono===+d.tono?0:+d.tono;panel()}
+  else if('zona'in d){P.zona=P.zona==='si'?'no':'si';last({z:P.zona==='si'});set({})}
+  else if(d.z==='tol'){P.tol=ZERO.tol;last({tol:P.tol});set({})}
   else if(d.tool==='0')set({marcas:[]});
   else if(d.tool){tool=tool===+d.tool?0:+d.tool;panel();fit()}
   else if(d.k==='arte')set({arte:d.v,...(d.v==='botanica'?{fondo:'blanco'}:P.arte==='botanica'&&!P.marcas.length?{fondo:'no'}:{})});
@@ -732,11 +767,22 @@ $('panel').onclick=e=>{
   else if(d.k)set({[d.k]:d.v});
   else if(d.g){ratio=0;const f=P.flip;
     if(d.g==='no')set({crop:null});
-    else if(d.g==='esp')set({flip:!f,marcas:turn((x,y)=>[1-x,y]),rot:P.rot%2?(P.rot+2)%4:P.rot,crop:P.crop&&[1-P.crop[0]-P.crop[2],...P.crop.slice(1)]});
-    else set({marcas:turn(d.g==='der'?(x,y)=>[1-y,x]:(x,y)=>[y,1-x]),rot:(P.rot+(d.g==='der'?1:3))%4,crop:null})}
+    else if(d.g==='esp')set({flip:!f,marcas:turn((x,y)=>[1-x,y]),toques:turn((x,y)=>[1-x,y],P.toques),rot:P.rot%2?(P.rot+2)%4:P.rot,crop:P.crop&&[1-P.crop[0]-P.crop[2],...P.crop.slice(1)]});
+    else set({marcas:turn(d.g==='der'?(x,y)=>[1-y,x]:(x,y)=>[y,1-x]),toques:turn(d.g==='der'?(x,y)=>[1-y,x]:(x,y)=>[y,1-x],P.toques),rot:(P.rot+(d.g==='der'?1:3))%4,crop:null})}
 };
+// cambia el último toque sin alterar el historial
+const last=o=>{if(P.toques.length)P.toques=[...P.toques.slice(0,-1),{...P.toques[P.toques.length-1],...o}]};
+const toning=()=>tono&&TABS[tab][0]==='B/N'&&puro();
+function touch(e){
+  const[u,v]=spot(e);if(u<0||v<0||u>1||v>1)return;
+  const k=P.crop||[0,0,1,1],r=Math.max(1,Math.round(base.width/400)),x=Math.max(0,Math.min(base.width-2*r-1,Math.round(u*base.width)-r)),y=Math.max(0,Math.min(base.height-2*r-1,Math.round(v*base.height)-r)),d=ctx(base).getImageData(x,y,2*r+1,2*r+1).data,c=[0,0,0];
+  for(let i=0;i<d.length;i+=4)for(let j=0;j<3;j++)c[j]+=d[i+j]*4/d.length;
+  // con los colores invertidos, lo que se ve negro es lo contrario por dentro
+  set({toques:[...P.toques,{l:P.invertir==='si'?-tono:tono,c:c.map(Math.round),tol:P.tol,z:P.zona==='si',p:[+(k[0]+u*k[2]).toFixed(4),+(k[1]+v*k[3]).toFixed(4)]}]});
+  note(tono>0?'Tono pasado a negro':'Tono pasado a blanco');
+}
 // Las marcas se guardan en coordenadas de la foto sin recortar; r es fracción del lado mayor
-function turn(f){return P.marcas.map(m=>{const p=[];for(let i=0;i<m.p.length;i+=2)p.push(...f(m.p[i],m.p[i+1]));return{...m,p}})}
+function turn(f,list=P.marcas){return list.map(m=>{const p=[];for(let i=0;i<m.p.length;i+=2)p.push(...f(m.p[i],m.p[i+1]));return{...m,p}})}
 $('undo').onclick=()=>go(hist,fut);$('redo').onclick=()=>go(fut,hist);
 addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?go(fut,hist):go(hist,fut)}});
 
@@ -761,19 +807,21 @@ $('stage').onpointerdown=e=>{
     drag={c:e.target.dataset.c,x:e.clientX,y:e.clientY,r:[...(P.crop||[0,0,1,1])]};$('stage').setPointerCapture(e.pointerId);return;
   }
   pts.set(e.pointerId,[e.clientX,e.clientY]);$('stage').setPointerCapture(e.pointerId);
+  tap=toning()&&pts.size===1?[e.clientX,e.clientY]:null;
   if(painting()){if(pts.size===1){mk1={l:tool,p:[],r:0};$('mark').width=base.width;$('mark').height=base.height;dab(e)}else endDab(false);return}
-  if(pts.size===1){if(e.timeStamp-tapT<300){zoom=zoom>1?1:3;fit();tapT=0}else tapT=e.timeStamp}else tapT=0;
+  if(pts.size===1&&!toning()){if(e.timeStamp-tapT<300){zoom=zoom>1?1:3;fit();tapT=0}else tapT=e.timeStamp}else tapT=0;
 };
 $('stage').onpointermove=e=>{
   if(drag){moveCrop(e);return}
   const o=pts.get(e.pointerId);if(!o)return;
+  if(tap){if(Math.hypot(e.clientX-tap[0],e.clientY-tap[1])<9)return;tap=null}
   if(mk1){if(Math.hypot(e.clientX-o[0],e.clientY-o[1])>4){pts.set(e.pointerId,[e.clientX,e.clientY]);dab(e)}return}
   const q=[...pts.entries()].find(([i])=>i!==e.pointerId);
   if(q){const b=q[1],f=Math.hypot(e.clientX-b[0],e.clientY-b[1])/Math.max(10,Math.hypot(o[0]-b[0],o[1]-b[1])),z=Math.min(8,Math.max(1,zoom*f)),r=$('stage').getBoundingClientRect(),mx=(e.clientX+b[0])/2-r.left-r.width/2,my=(e.clientY+b[1])/2-r.top-r.height/2,k=z/zoom;px=mx-(mx-px)*k+(e.clientX-o[0])/2;py=my-(my-py)*k+(e.clientY-o[1])/2;zoom=z}
   else{if(Math.hypot(e.clientX-o[0],e.clientY-o[1])>6)tapT=0;px+=e.clientX-o[0];py+=e.clientY-o[1]}
   pts.set(e.pointerId,[e.clientX,e.clientY]);fit();
 };
-$('stage').onpointerup=$('stage').onpointercancel=e=>{endDab(e.type==='pointerup');pts.delete(e.pointerId);if(drag){drag=null;commit()}};
+$('stage').onpointerup=$('stage').onpointercancel=e=>{if(tap&&e.type==='pointerup')touch(e);tap=null;endDab(e.type==='pointerup');pts.delete(e.pointerId);if(drag){drag=null;commit()}};
 $('stage').addEventListener('wheel',e=>{if(cropping())return;e.preventDefault();zoom=Math.min(8,Math.max(1,zoom*Math.exp(-e.deltaY/400)));fit()},{passive:false});
 function moveCrop(e){
   const b=$('pic').getBoundingClientRect(),dx=(e.clientX-drag.x)/b.width,dy=(e.clientY-drag.y)/b.height,cl=(v,a,z)=>Math.max(a,Math.min(z,v));
@@ -795,7 +843,7 @@ $('file').onchange=e=>{load(e.target.files[0]);e.target.value=''};
 addEventListener('dragover',e=>e.preventDefault());
 addEventListener('drop',e=>{e.preventDefault();load(e.dataTransfer.files[0])});
 addEventListener('paste',e=>{const f=[...e.clipboardData.files][0];if(f)load(f)});
-function start(img,w,h,n,s){src={img,w,h};name=n;sample=s;ver++;P={...ZERO};mark={...P};hist=[];fut=[];zoom=1;ratio=0;tool=0;btns();panel();update()}
+function start(img,w,h,n,s){src={img,w,h};name=n;sample=s;ver++;P={...ZERO};mark={...P};hist=[];fut=[];zoom=1;ratio=0;tool=tono=0;btns();panel();update()}
 function load(f){
   if(!f)return;note('Abriendo la foto…');
   const u=URL.createObjectURL(f),i=new Image();
@@ -910,7 +958,7 @@ async function build(){
   if(fmt==='svg')return new Blob([svg(L,c.width,c.height)],{type:'image/svg+xml'});
   const D=dims();
   for(let m=MAXPX;;m/=2)try{
-    const g=geo(D.side,m,P.crop,puro()),o=await render(g,{...P},Math.max(g.width,g.height)/Math.max(base.width,base.height),L,c.width,cutM);
+    const g=geo(D.side,m,P.crop,puro()),o=await render(g,{...P},Math.max(g.width,g.height)/Math.max(base.width,base.height),L,c.width,cutM,toneM);
     const b=await new Promise(r=>o.toBlob(r,fmt==='jpg'?'image/jpeg':'image/png',.93));
     if(!b)throw 0;return D.cw?stamp(b,Math.max(g.width,g.height)/(Math.max(D.cw,D.ch)/2.54)):b;
   }catch(x){if(m<2e6)throw x}
