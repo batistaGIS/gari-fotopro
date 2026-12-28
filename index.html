@@ -81,7 +81,7 @@ header h1{white-space:nowrap}
 
 <style>
 #side{flex:none;display:flex;flex-direction:column}
-#panel{height:188px;overflow-y:auto;padding:10px 16px}
+#panel{height:212px;overflow-y:auto;padding:10px 16px}
 .row{display:grid;grid-template-columns:92px 1fr 52px;align-items:center;gap:10px;min-height:44px}
 .row label{font-size:15px}
 .row button{padding:0;text-align:right;font-variant-numeric:tabular-nums;font-size:15px;color:var(--dim)}
@@ -139,6 +139,9 @@ input[type=number]{font:inherit;color:inherit;background:none;border:1.5px solid
 <!-- NOVEDADES: al cambiar la app, añadir arriba una versión nueva. Con eso saltan los avisos solos. -->
 <script id="versiones" type="application/json">
 [
+  {"v": "1.5", "n": [
+    "Invertir colores: cambia el negro por el blanco y al revés. Está en la pestaña B/N."
+  ]},
   {"v": "1.4", "n": [
     "Nuevo blanco y negro sin grises ni medios tonos: en la pestaña B/N, opción Sin grises."
   ]},
@@ -518,7 +521,7 @@ onmessage=e=>{
 <script>
 {
 const $=i=>document.getElementById(i);
-const ZERO={brillo:0,contraste:0,luces:0,sombras:0,blancos:0,negros:0,temp:0,matiz:0,sat:0,nitidez:0,radio:30,claridad:0,ruido:0,umbral:50,local:35,limpio:25,bn:'no',grano:0,virado:0,arte:'no',pincel:35,tintas:45,fuerza:100,duoA:'#1b2a6b',duoB:'#ffc2ae',foco:58,banda:25,incl:0,fondo:'no',quitar:50,marcas:[],trazo:'no',detalle:45,grosor:30,suavizado:25,color:'#111111',rot:0,flip:false,crop:null};
+const ZERO={brillo:0,contraste:0,luces:0,sombras:0,blancos:0,negros:0,temp:0,matiz:0,sat:0,nitidez:0,radio:30,claridad:0,ruido:0,invertir:'no',umbral:50,local:35,limpio:25,bn:'no',grano:0,virado:0,arte:'no',pincel:35,tintas:45,fuerza:100,duoA:'#1b2a6b',duoB:'#ffc2ae',foco:58,banda:25,incl:0,fondo:'no',quitar:50,marcas:[],trazo:'no',detalle:45,grosor:30,suavizado:25,color:'#111111',rot:0,flip:false,crop:null};
 const LOOKS=[['Original',{}],['Auto',null],
  ['Paisaje',{contraste:18,claridad:35,sat:22,sombras:25,nitidez:35}],
  ['Retrato',{brillo:10,sombras:18,ruido:22,temp:8,nitidez:18}],
@@ -544,7 +547,8 @@ const TABS=[['Estilos'],
 const AR={pincel:['pincel','Tamaño',0],tintas:['tintas','Colores',0],fuerza:['fuerza','Intensidad',0]};
 const ROWS=a=>a==='duotono'?[AR.fuerza]:a==='maqueta'?[['foco','Zona nítida',0],['banda','Anchura',0],['pincel','Desenfoque',0],['incl','Inclinación',-100]]:['animado','comic','cartel'].includes(a)?[AR.pincel,AR.tintas,AR.fuerza]:[AR.pincel,AR.fuerza];
 const DUO=[['Azul y rosa','#1b2a6b','#ffc2ae'],['Volcán','#231412','#ff7a45'],['Pinar','#0f3d3a','#f4e38a'],['Cianotipia','#0b2f5c','#f5f1e4'],['Vino y crema','#6b0f22','#ffecd0'],['Violeta y naranja','#3a1466','#ffa552'],['Mar','#07364a','#a8ecd8']];
-const CH={fondo:[['no','Con fondo'],['blanco','Fondo blanco']],
+const CH={invertir:[['no','Normal'],['si','Invertir colores']],
+ fondo:[['no','Con fondo'],['blanco','Fondo blanco']],
  bn:[['no','Color'],['neutro','Neutro'],['puro','Sin grises'],['rojo','Filtro rojo'],['amarillo','Filtro amarillo'],['verde','Filtro verde'],['azul','Filtro azul']],
  arte:[['no','Ninguno'],['animado','Dibujos animados'],['comic','Cómic'],['oleo','Óleo'],['acuarela','Acuarela'],['puntos','Puntillismo'],['cartel','Cartel'],['grabado','Grabado'],['duotono','Duotono'],['botanica','Lámina botánica'],['maqueta','Maqueta']],
  trazo:[['no','Ninguno'],['lineas','Solo líneas'],['negativo','En negativo'],['sobre','Sobre la foto'],['lapiz','Lápiz']]};
@@ -597,6 +601,8 @@ async function render(c,p,s,L,ew,mask){
   else{const b=await call({op:'img',w:c.width,h:c.height,p,s,mask},pixels(c));g.putImageData(new ImageData(new Uint8ClampedArray(b),c.width,c.height),0,0)}
   if(lined(p)){strokes(g,o.width,p,L,ew);
     if(p.bn==='puro'){const I=g.getImageData(0,0,o.width,o.height),d=I.data;for(let j=0;j<d.length;j+=4)d[j]=d[j+1]=d[j+2]=.299*d[j]+.587*d[j+1]+.114*d[j+2]>127?255:0;g.putImageData(I,0,0)}}
+  // negativo exacto (255 - valor) de todo el resultado, líneas incluidas
+  if(p.invertir==='si'){g.globalCompositeOperation='difference';g.fillStyle='#fff';g.fillRect(0,0,o.width,o.height);g.globalCompositeOperation='source-over'}
   return o;
 }
 const getEdges=(c,p,mask)=>call({op:'edges',mask,w:c.width,h:c.height,det:p.detalle,sua:p.suavizado},pixels(c));
@@ -677,7 +683,7 @@ const isOn=k=>P[k]!==ZERO[k];
 function panel(){
   let[t,...rows]=TABS[tab],h='';const el=$('panel');if(t==='Arte')rows=ROWS(P.arte);if(t==='B/N'&&P.bn==='puro')rows=[['umbral','Negro',0],['local','Detalle',0],['limpio','Suavizar',0]];
   if(t==='Estilos')h=`<div class="chips looks">${LOOKS.map(([n],i)=>`<button data-l="${i}"><canvas></canvas>${n}</button>`).join('')}</div>`;
-  if(t==='B/N')h=chips('bn',CH.bn);
+  if(t==='B/N')h=chips('bn',CH.bn)+chips('invertir',CH.invertir);
   if(t==='Arte')h=chips('arte',CH.arte);
   if(P.arte==='duotono'&&t==='Arte')h+=`<div class="chips">${DUO.map(([n,a,b],i)=>`<button data-duo="${i}" class="duo" aria-pressed="${P.duoA===a&&P.duoB===b}"><i style="background:linear-gradient(135deg,${a} 50%,${b} 50%)"></i>${n}</button>`).join('')}</div>`;
   if(t==='Fondo'){h=chips('fondo',CH.fondo);if(P.fondo!=='no')h+=`<div class="chips"><button data-tool="1" aria-pressed="${tool===1}">Pintar: conservar</button><button data-tool="-1" aria-pressed="${tool===-1}">Pintar: quitar</button><button data-tool="0" ${P.marcas.length?'':'disabled'}>Borrar marcas</button></div>`}
@@ -883,7 +889,8 @@ $('dlg').onclick=async e=>{const d=e.target.dataset;
   if(d.f){fmt=d.f;dlg()}if(d.s){size=+d.s;dlg()}if(d.d){size=d.d;dlg()}if(d.p){ppi=+d.p;dlg()}};
 function svg(L,w,h){
   const f=v=>+v.toFixed(1),ds=L.map(a=>{let s=`M${f(a[0])} ${f(a[1])}`;const n=a.length;for(let i=2;i<n-2;i+=2)s+=`Q${f(a[i])} ${f(a[i+1])} ${f((a[i]+a[i+2])/2)} ${f((a[i+1]+a[i+3])/2)}`;return s+`L${f(a[n-2])} ${f(a[n-1])}`});
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" fill="none" stroke="${P.color}" stroke-width="${f(.5+P.grosor/100*5.5)}" stroke-linecap="round" stroke-linejoin="round">\n${ds.map(d=>`<path d="${d}"/>`).join('\n')}\n</svg>`;
+  const inv=P.invertir==='si',col=inv?'#'+(0xffffff-parseInt(P.color.slice(1),16)).toString(16).padStart(6,'0'):P.color;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" fill="none" stroke="${col}" stroke-width="${f(.5+P.grosor/100*5.5)}" stroke-linecap="round" stroke-linejoin="round">\n${inv?`<rect width="${w}" height="${h}" fill="${P.trazo==='negativo'?'#eeeeee':'#000000'}" stroke="none"/>\n`:''}${ds.map(d=>`<path d="${d}"/>`).join('\n')}\n</svg>`;
 }
 // La fecha y la hora evitan que una copia pise a otra o al original
 function fname(){const t=new Date(),z=v=>String(v).padStart(2,'0');return(name.replace(/[^\p{L}\p{N} ._-]/gu,'')||'foto')+`-gari-${t.getFullYear()}${z(t.getMonth()+1)}${z(t.getDate())}-${z(t.getHours())}${z(t.getMinutes())}${z(t.getSeconds())}.`+fmt}
