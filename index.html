@@ -34,6 +34,8 @@ header h1{font-size:19px;font-weight:750;margin:0 auto 0 6px;letter-spacing:-.01
 header svg,#hist svg{width:22px;height:22px;display:block;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 header .ico{padding:0 11px}
 header .open{font-weight:600}
+header h1{white-space:nowrap}
+@media(max-width:385px){header{gap:0;padding-inline:8px}header h1{font-size:17px}header button,header .ico{padding:0 9px;font-size:15px}}
 </style>
 <header>
   <h1>Gari fotopro</h1>
@@ -50,6 +52,8 @@ header .open{font-weight:600}
 #pic canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 #note{position:absolute;left:10px;top:10px;margin:0;background:#000b;color:#fff;font-size:13px;padding:4px 9px;border-radius:6px;pointer-events:none;max-width:calc(100% - 20px)}
 #before{position:absolute;right:10px;bottom:10px;background:#000b;color:#fff;touch-action:none}
+#inst{position:absolute;right:10px;top:10px}
+#stage:has(#inst:not([hidden])) #note{max-width:calc(100% - 120px)}
 #hist{position:absolute;left:10px;bottom:10px;display:flex;background:#000b;color:#fff;border-radius:8px}
 #pic.edit #orig{display:block!important;opacity:.35;z-index:1}#pic.edit #mark{z-index:2}
 #before:active{background:var(--red);color:var(--on)}
@@ -64,6 +68,7 @@ header .open{font-weight:600}
     <div id="pic"><canvas id="view"></canvas><canvas id="orig" hidden></canvas><canvas id="mark"></canvas>
       <div id="crop" hidden><i data-c="00"></i><i data-c="10"></i><i data-c="01"></i><i data-c="11"></i></div></div>
     <p id="note" role="status">Imagen de prueba: abre una foto tuya</p>
+    <button id="inst" class="main" hidden>Instalar</button>
     <div id="hist"><button class="ico" id="undo" aria-label="Deshacer" disabled><svg viewBox="0 0 24 24"><path d="M8 5 4 9l4 4M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
   <button class="ico" id="redo" aria-label="Rehacer" disabled><svg viewBox="0 0 24 24"><path d="m16 5 4 4-4 4M20 9H10a6 6 0 0 0 0 12h3"/></svg></button></div>
     <button id="before">Ver antes</button>
@@ -110,6 +115,7 @@ dialog h3{margin:12px 0 6px;font-size:15px;font-weight:600}
 dialog .chips{margin:0;padding:3px 0;flex-wrap:wrap}
 dialog .acts{display:flex;gap:8px;justify-content:flex-end;margin-top:8px;position:sticky;bottom:-20px;padding:10px 0 16px;margin-bottom:-20px;background:var(--bg)}
 input[type=number]{font:inherit;color:inherit;background:none;border:1.5px solid var(--line);border-radius:8px;min-height:44px;padding:0 10px;width:110px}
+#steps{margin:0 0 12px;padding-left:22px}#steps li{margin:8px 0}
 #out{display:block;max-width:100%;max-height:38vh;margin:10px auto 0}
 </style>
 <dialog id="dlg" aria-labelledby="dt">
@@ -122,6 +128,13 @@ input[type=number]{font:inherit;color:inherit;background:none;border:1.5px solid
   <p class="tip" id="msg" role="status"></p>
   <img id="out" alt="Resultado" hidden>
   <div class="acts"><button id="close">Cerrar</button><button class="main" id="go">Guardar</button></div>
+</dialog>
+
+<dialog id="how" aria-labelledby="ht">
+  <h2 id="ht">Instalar Gari fotopro</h2>
+  <ol id="steps"></ol>
+  <p class="tip">Si ya la tienes instalada, ábrela desde su icono en la pantalla de inicio.</p>
+  <div class="acts"><button class="main" id="hok">Entendido</button></div>
 </dialog>
 
 <script id="wk" type="text/plain">
@@ -861,6 +874,27 @@ const d=demo();start(d,d.width,d.height,'prueba',true);
 // Si la página se actualiza con ella abierta, conservar los ajustes
 const hot=window.claude?.hot;hot?.snapshot?.(()=>({p:P,t:tab}));
 hot?.ready?.(s=>{if(s?.p){P={...ZERO,...s.p,crop:null};mark={...P};pick(s.t|0);update()}});
+}
+</script>
+<script>
+// Botón Instalar: usa el aviso del navegador si existe; si no, enseña los pasos
+{
+const $=i=>document.getElementById(i),ua=navigator.userAgent;
+const ios=/iPhone|iPad|iPod/.test(ua)||navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1,android=/Android/.test(ua);
+const installed=()=>matchMedia('(display-mode:standalone)').matches||navigator.standalone===true;
+let ask=null;
+const show=()=>{$('inst').hidden=installed()||self!==top||!(ask||ios||android)};
+addEventListener('beforeinstallprompt',e=>{e.preventDefault();ask=e;show()});
+addEventListener('appinstalled',()=>{ask=null;$('inst').hidden=true;$('note').textContent='Instalada: búscala en tu pantalla de inicio';$('note').hidden=false});
+$('inst').onpointerdown=e=>e.stopPropagation();
+$('inst').onclick=async()=>{
+  if(ask){const a=ask;ask=null;try{a.prompt();const r=await a.userChoice;if(r.outcome==='accepted')$('inst').hidden=true;return}catch(x){}}
+  $('steps').innerHTML=(ios?['Abre esta página en <b>Safari</b>, si no lo está ya.','Pulsa el botón de compartir (un cuadrado con una flecha hacia arriba).','Elige <b>Añadir a pantalla de inicio</b> y confirma.']
+    :['Abre esta página en <b>Chrome</b>, si no lo está ya.','Pulsa el menú <b>⋮</b>, arriba a la derecha.','Elige <b>Instalar aplicación</b> o <b>Añadir a pantalla de inicio</b> y confirma.']).map(t=>`<li>${t}</li>`).join('');
+  $('how').showModal();
+};
+$('hok').onclick=()=>$('how').close();
+show();
 }
 </script>
 <script>if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{})</script>
